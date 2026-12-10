@@ -255,6 +255,9 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   background: linear-gradient(160deg, #8f7cff, #6a4ee6); color: #fff;
   border-bottom-right-radius: 5px;
   box-shadow: 0 2px 8px rgba(106, 78, 230, 0.26);
+  /* 中文汉字字面比韩文高约 2px（同字号下 16px vs 14px 墨迹高度），
+     且白字压紫底会显得更粗，故「我」侧统一小 1px，视觉上与艺人侧齐平 */
+  font-size: 14px;
 }
 .bubble.media { padding: 4px; background: #fff; max-width: calc(100% - 34px); }
 .bubble.media .cap { padding: 5px 9px 6px; }
@@ -281,6 +284,7 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .bubble.me .zh {
   color: #e9e2ff;
   border-top-color: rgba(255, 255, 255, 0.28);
+  font-size: 12.5px;
 }
 .bubble.media .cap .zh { margin-top: 4px; padding-top: 4px; font-size: 12.5px; }
 .bubble.media.me { background: linear-gradient(160deg, #8f7cff, #6a4ee6); }

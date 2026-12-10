@@ -2,7 +2,7 @@
    纯前端单机应用：文字和缩略图存本地 IndexedDB，原图/原视频上传 Google Drive
 */
 (function () {
-  const APP_VERSION = "v1.5.3";
+  const APP_VERSION = "v1.5.5";
   "use strict";
 
   /* ---------------- 小工具 ---------------- */
@@ -348,6 +348,19 @@
     return `<div class="thumb slot"><span>${icon}<i>${label}</i></span></div>`;
   }
 
+  /* 缩略图盒子尺寸：
+     - 默认宽 220px，高度跟着原图真实比例走（不再夹 0.55，宽图不会上下留灰）
+     - 长图/长截图不撑满屏：高度上限 = min(560, 屏高 × 0.68)，超了就按比例收窄宽度
+     - 极扁图给 0.12 的下限、极窄图给 80px 的最小宽度，避免退化成一条线点不着 */
+  function thumbBox(med) {
+    let ar = med && med.w && med.h ? med.h / med.w : 1.15;
+    ar = Math.min(8, Math.max(0.12, ar));
+    const maxH = Math.round(Math.min(560, (window.innerHeight || 800) * 0.68));
+    let w = 220;
+    if (w * ar > maxH) w = Math.max(80, Math.round(maxH / ar));
+    return { ar, w };
+  }
+
   function mediaHTML(m) {
     const med = m.media || {};
     const thumb = asBlob(med.thumb);
@@ -359,14 +372,14 @@
     }
     if (m.type === "image") {
       const src = blobUrl("t" + m.id, thumb);
-      const ar = med.w && med.h ? clamp(med.h / med.w, 0.55, 1.9) : 1.15;
-      return `<button class="thumb" data-act="open" style="aspect-ratio:1/${ar.toFixed(2)};width:220px">
+      const bx = thumbBox(med);
+      return `<button class="thumb" data-act="open" style="aspect-ratio:1/${bx.ar.toFixed(3)};width:${bx.w}px">
         <img src="${src}" alt="" loading="lazy"></button>`;
     }
     if (m.type === "video") {
       const src = blobUrl("t" + m.id, thumb);
-      const ar = med.w && med.h ? clamp(med.h / med.w, 0.55, 1.9) : 1.15;
-      return `<button class="thumb" data-act="open" style="aspect-ratio:1/${ar.toFixed(2)};width:220px">
+      const bx = thumbBox(med);
+      return `<button class="thumb" data-act="open" style="aspect-ratio:1/${bx.ar.toFixed(3)};width:${bx.w}px">
         <img src="${src}" alt="" loading="lazy">
         <span class="play"><span>${ICON.play}</span></span>
         ${med.duration ? `<span class="dur">${fmtDur(med.duration)}</span>` : ""}
