@@ -2,7 +2,7 @@
    纯前端单机应用：文字和缩略图存本地 IndexedDB，原图/原视频上传 Google Drive
 */
 (function () {
-  const APP_VERSION = "v1.5.5";
+  const APP_VERSION = "v1.5.6";
   "use strict";
 
   /* ---------------- 小工具 ---------------- */
@@ -254,6 +254,92 @@
     return t;
   }
 
+  /* ---------------- 查找消息 ---------------- */
+  const SR_LIMIT = 80;
+
+  /* 转义 + 关键词高亮（先转义再包 <mark>，不会破标签） */
+  function hl(str, q) {
+    const s = String(str == null ? "" : str);
+    const ql = String(q || "").toLowerCase();
+    if (!ql) return esc(s);
+    const low = s.toLowerCase();
+    let out = "";
+    let i = 0;
+    let idx;
+    while ((idx = low.indexOf(ql, i)) !== -1) {
+      out += esc(s.slice(i, idx)) + "<mark>" + esc(s.slice(idx, idx + ql.length)) + "</mark>";
+      i = idx + ql.length;
+    }
+    return out + esc(s.slice(i));
+  }
+
+  /* 取命中的那一段，太长就截断，关键词前面保留一点上下文 */
+  function srSnippet(m, q) {
+    const raw = (m.text || "").trim();
+    const zh = (m.textZh || "").trim();
+    const hit = (s) => s.toLowerCase().includes(q.toLowerCase());
+    let src = hit(raw) ? raw : hit(zh) ? zh : raw || zh;
+    if (!src) src = m.type === "voice" ? "（语音消息）" : m.type === "video" ? "（视频）" : "（图片）";
+    const i = src.toLowerCase().indexOf(q.toLowerCase());
+    if (i > 24) src = "…" + src.slice(i - 24);
+    if (src.length > 90) src = src.slice(0, 90) + "…";
+    return hl(src, q);
+  }
+
+  const srTypeLabel = (t) => (t === "voice" ? "语音" : t === "video" ? "视频" : t === "image" ? "图片" : "");
+
+  /* artistId 传 null 表示搜全部艺人；src 可传入当前对话的消息数组 */
+  function searchMsgs(q, artistId, src) {
+    const ql = String(q || "").trim().toLowerCase();
+    if (!ql) return { list: [], total: 0, byId: new Map() };
+    const byId = new Map(S.artists.map((a) => [a.id, a]));
+    const pool = src || S.msgsAll;
+    const all = pool.filter(
+      (m) =>
+        (!artistId || m.artistId === artistId) &&
+        ((m.text || "") + " " + (m.textZh || "")).toLowerCase().includes(ql)
+    );
+    all.sort((x, y) => (y.sentAt || "").localeCompare(x.sentAt || "") || String(y.createdAt).localeCompare(String(x.createdAt)));
+    return { list: all.slice(0, SR_LIMIT), total: all.length, byId };
+  }
+
+  function srItemHTML(m, byId, q) {
+    const a = byId.get(m.artistId);
+    const name = a ? a.name : "未归属";
+    const t = m.sentAt ? `${dayKey(m.sentAt)} ${fmtClock(m.sentAt)}` : "";
+    const tl = srTypeLabel(m.type);
+    return `<article class="sr-item" data-artist="${esc(m.artistId)}" data-msg="${esc(m.id)}">
+      <div class="sr-av" style="background:linear-gradient(150deg,${colorOf(name)})">${esc((name || "?").slice(0, 1))}</div>
+      <div class="sr-body">
+        <div class="sr-top"><span class="sr-name">${esc(name)}</span><span class="sr-time">${esc(t)}</span></div>
+        <div class="sr-text">${tl ? `<span class="sr-type">${tl}</span>` : ""}${srSnippet(m, q)}</div>
+      </div>
+    </article>`;
+  }
+
+  /* 跳到某条消息并闪一下；返回是否成功 */
+  function jumpToMsg(id) {
+    if (!id) return false;
+    let el = document.querySelector(`#msgList [data-msg="${id}"]`);
+    if (!el && S.onlyStar) {
+      S.onlyStar = false;
+      renderChatHeader();
+      renderChat(false);
+      el = document.querySelector(`#msgList [data-msg="${id}"]`);
+    }
+    if (!el) return false;
+    const vm = $("#msgList");
+    const row = el.closest(".row") || el;
+    const prev = row.previousElementSibling;
+    const anchor = prev && prev.classList.contains("day-pill") ? prev : row;
+    const listTop = vm.getBoundingClientRect().top;
+    const anchorTop = anchor.getBoundingClientRect().top;
+    vm.scrollTop = Math.max(0, vm.scrollTop + (anchorTop - listTop) - 10);
+    row.classList.add("flash");
+    setTimeout(() => row.classList.remove("flash"), 1800);
+    return true;
+  }
+
   /* ---------------- 首页 ---------------- */
   function renderHome() {
     if (S.view !== "home") return;
@@ -278,6 +364,18 @@
       : "把喜欢的内容，留在这里";
 
     let html = "";
+    let srHTML = "";
+    if (q) {
+      const r = searchMsgs(S.q, null);
+      if (r.total) {
+        srHTML = `<div class="sr-wrap">
+          <div class="sr-head">消息 · 找到 ${r.total} 条${r.total > SR_LIMIT ? `（先显示最近 ${SR_LIMIT} 条）` : ""}</div>
+          ${r.list.map((m) => srItemHTML(m, r.byId, S.q.trim())).join("")}
+        </div>`;
+      } else {
+        srHTML = `<div class="sr-empty">没有找到包含「${esc(S.q.trim())}」的消息</div>`;
+      }
+    }
     try {
       html = artists
         .map((a) => {
@@ -302,9 +400,9 @@
       toast("列表显示异常：" + err.message + "（存档数据未丢失）", 3200);
     }
     list.innerHTML =
-      html + `<button class="add-artist" id="btnAddArtist">${ICON.plus}<span>新建一位艺人</span></button>`;
+      srHTML + html + `<button class="add-artist" id="btnAddArtist">${ICON.plus}<span>新建一位艺人</span></button>`;
 
-    $("#homeEmpty").hidden = artists.length > 0;
+    $("#homeEmpty").hidden = artists.length > 0 || !!srHTML;
   }
 
   /* ---------------- 对话页 ---------------- */
@@ -321,6 +419,11 @@
     renderChatHeader();
     renderChat(true);
     if (!opts.fromPop) history.pushState({ chat: artistId }, "");
+    if (opts.jumpId) {
+      setTimeout(() => {
+        if (!jumpToMsg(opts.jumpId)) toast("这条还没显示出来，试试下拉或刷新");
+      }, 300);
+    }
   }
 
   async function loadChatMsgs() {
@@ -2203,6 +2306,38 @@
     else toast(left > 0 ? `已填 ${n} 个${unit}，还剩 ${left} 个` : `已填 ${n} 个${unit}，都填满了`, 2600);
   }
 
+  /* 对话内查找：输入关键词，点结果直接跳过去 */
+  function openChatSearch() {
+    const a = S.artist;
+    const sheet = openSheet(`
+      <h2>查找消息</h2>
+      <input id="csQ" class="sr-input" placeholder="输入关键词，原文和中文对照一起找" autocomplete="off">
+      <div id="csRes" class="sr-res"><p class="hint" style="margin:12px 2px 0">输入关键词开始查找</p></div>
+    `);
+    const inp = $("#csQ", sheet);
+    const box = $("#csRes", sheet);
+    const tips = (t) => (box.innerHTML = `<p class="hint" style="margin:12px 2px 0">${t}</p>`);
+    const run = () => {
+      const q = inp.value.trim();
+      if (!q) return tips("输入关键词开始查找");
+      const r = searchMsgs(q, a.id, S.msgs);
+      if (!r.total) return tips(`这段对话里没有包含「${esc(q)}」的内容`);
+      box.innerHTML =
+        `<div class="sr-head">找到 ${r.total} 条${r.total > SR_LIMIT ? `（先显示最近 ${SR_LIMIT} 条）` : ""}</div>` +
+        r.list.map((m) => srItemHTML(m, r.byId, q)).join("");
+    };
+    inp.addEventListener("input", run);
+    box.addEventListener("click", (e) => {
+      const it = e.target.closest(".sr-item");
+      if (!it) return;
+      closeSheet();
+      setTimeout(() => {
+        if (!jumpToMsg(it.dataset.msg)) toast("这条还没显示出来，刷新一下再试");
+      }, 220);
+    });
+    setTimeout(() => inp.focus(), 260);
+  }
+
   async function openChatMenu() {
     const a = S.artist;
     const slotMsgs = (await DB.byIndex("messages", "artistId", a.id)).filter(isEmptySlot);
@@ -2212,6 +2347,7 @@
     const sheet = openSheet(`
       <h2>${esc(a.name)}</h2>
       <div class="menu">
+        <button data-act="find">${ICON.search}<span>查找这段对话</span></button>
         <button data-act="zh-toggle">${ICON.lang}<span>${S.settings.showZh === false ? "显示中文对照" : "只看原文（隐藏中文）"}</span></button>
         <button data-act="star-filter">${ICON.star}<span>${S.onlyStar ? "显示全部消息" : "只看收藏"}</span></button>
         ${slotCount ? `<button data-act="fill">${ICON.image}<span>填充空位（${slotCount} 个${slotKinds > 1 ? ` · ${slotKinds} 类` : ""}${slotDays > 1 ? ` · ${slotDays} 天` : ""}）</span></button>` : ""}
@@ -2223,7 +2359,10 @@
       const b = e.target.closest(".menu button");
       if (!b) return;
       const act = b.dataset.act;
-      if (act === "zh-toggle") {
+      if (act === "find") {
+        closeSheet();
+        setTimeout(() => openChatSearch(), 220);
+      } else if (act === "zh-toggle") {
         S.settings.showZh = S.settings.showZh === false ? true : false;
         await saveSettings();
         closeSheet();
@@ -2291,6 +2430,8 @@
     list.addEventListener("click", (e) => {
       if (suppressClick) return;
       if (e.target.closest("#btnAddArtist")) return openArtistSheet(null);
+      const srit = e.target.closest(".sr-item");
+      if (srit) return openChat(srit.dataset.artist, { jumpId: srit.dataset.msg });
       const item = e.target.closest(".chat-item");
       if (item) openChat(item.dataset.id);
     });
