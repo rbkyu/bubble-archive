@@ -2,7 +2,7 @@
    纯前端单机应用：文字和缩略图存本地 IndexedDB，原图/原视频上传 Google Drive
 */
 (function () {
-  const APP_VERSION = "v1.5.6";
+  const APP_VERSION = "v1.5.7";
   "use strict";
 
   /* ---------------- 小工具 ---------------- */
@@ -1197,6 +1197,30 @@
     return m ? m[1] : "";
   }
 
+  /* 旧式 id 的文件名尾巴：默认仍是原来的「id 前 4 位」。
+     如果你已经把旧逻辑改成「前 5 位 + 后 3 位」，只改下面这一行即可：
+     const idTag = (s) => (s.length >= 8 ? s.slice(0, 5) + s.slice(-3) : s); */
+  const idTag = (s) => String(s || "").slice(0, 4);
+
+  /* 新式 id：image_202403022222_001 / video_... / voice_... */
+  const NEW_ID_RE = /^(image|video|voice)_\d+_\d+$/;
+
+  /* 云端文件名：
+     新式 id → image_20261212_023015_001.jpg（类型_日期_时间_序号）
+     旧式 id → 20261212_023015_4a1b.jpg（保持原来的样子不动） */
+  function driveName(msg) {
+    const med = msg.media || {};
+    const stamp = String(msg.sentAt || "").replace(/[-:]/g, "").replace("T", "_").slice(0, 15);
+    const id = String(msg.id || "");
+    const ext = extOf(med.mime, med.name);
+    if (NEW_ID_RE.test(id)) {
+      const serial = id.slice(id.lastIndexOf("_") + 1);
+      const kind = msg.type === "video" || msg.type === "voice" ? msg.type : "image";
+      return `${kind}_${stamp}_${serial}${ext}`;
+    }
+    return `${stamp}_${idTag(id)}${ext}`;
+  }
+
   async function uploadOne(msg) {
     if (!msg.media || !msg.media.full) return;
     if (driveIdOf(msg)) return;
@@ -1207,11 +1231,7 @@
     const artistFolder = await ensureArtistFolder(artist);
     const month = msg.sentAt.slice(0, 7);
     const monthFolder = await ensureMonthFolder(artistFolder, month);
-    const name =
-      msg.sentAt.replace(/[-:]/g, "").replace("T", "_").slice(0, 15) +
-      "_" +
-      msg.id.slice(0, 4) +
-      extOf(msg.media.mime, msg.media.name);
+    const name = driveName(msg);
 
     const fileId = await Drive.upload(msg.media.full, { name, mime: msg.media.mime, parentId: monthFolder });
     msg.driveId = fileId;
